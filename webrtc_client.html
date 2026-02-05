@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebRTC Webcam Streaming Client</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            max-width: 900px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 2em;
+            text-align: center;
+        }
+
+        .subtitle {
+            color: #666;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 0.9em;
+        }
+
+        .video-container {
+            position: relative;
+            background: #000;
+            border-radius: 10px;
+            overflow: hidden;
+            margin-bottom: 20px;
+        }
+
+        #remoteVideo {
+            width: 100%;
+            height: auto;
+            display: block;
+            min-height: 400px;
+            object-fit: contain;
+        }
+
+        .video-placeholder {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #888;
+            font-size: 1.2em;
+            text-align: center;
+            pointer-events: none;
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+
+        button {
+            flex: 1;
+            min-width: 150px;
+            padding: 12px 24px;
+            font-size: 1em;
+            font-weight: 600;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        #connectBtn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+
+        #connectBtn:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        #disconnectBtn {
+            background: #e74c3c;
+            color: white;
+        }
+
+        #disconnectBtn:hover:not(:disabled) {
+            background: #c0392b;
+            transform: translateY(-2px);
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .status {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            font-weight: 500;
+            text-align: center;
+            transition: all 0.3s ease;
+        }
+
+        .status.disconnected {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .status.connecting {
+            background: #fff3cd;
+            color: #856404;
+            border: 1px solid #ffeaa7;
+        }
+
+        .status.connected {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .info {
+            background: #e7f3ff;
+            padding: 15px;
+            border-radius: 8px;
+            border-left: 4px solid #2196F3;
+        }
+
+        .info h3 {
+            color: #1976D2;
+            margin-bottom: 10px;
+            font-size: 1.1em;
+        }
+
+        .info ul {
+            margin-left: 20px;
+            color: #555;
+        }
+
+        .info li {
+            margin-bottom: 5px;
+        }
+
+        .loading-spinner {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid rgba(0, 0, 0, 0.1);
+            border-radius: 50%;
+            border-top-color: #667eea;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        @media (max-width: 600px) {
+            .container {
+                padding: 20px;
+            }
+
+            h1 {
+                font-size: 1.5em;
+            }
+
+            button {
+                min-width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎥 WebRTC Webcam Streaming</h1>
+        <p class="subtitle">Live webcam feed from server</p>
+
+        <div id="status" class="status disconnected">
+            <span id="statusText">Disconnected</span>
+        </div>
+
+        <div class="video-container">
+            <video id="remoteVideo" autoplay playsinline></video>
+            <div id="videoPlaceholder" class="video-placeholder">
+                <div>No video stream</div>
+                <div style="font-size: 0.8em; margin-top: 10px;">Click "Connect" to start</div>
+            </div>
+        </div>
+
+        <div class="controls">
+            <button id="connectBtn" onclick="connect()">Connect</button>
+            <button id="disconnectBtn" onclick="disconnect()" disabled>Disconnect</button>
+        </div>
+
+        <div class="info">
+            <h3>ℹ️ How it works</h3>
+            <ul>
+                <li>Click "Connect" to establish WebRTC connection</li>
+                <li>Server streams webcam video directly to your browser</li>
+                <li>Uses peer-to-peer connection for low latency</li>
+                <li>Click "Disconnect" to stop the stream</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        // Configuration
+        const SERVER_URL = window.location.origin;
+        const OFFER_ENDPOINT = `${SERVER_URL}/offer`;
+        
+        // State
+        let pc = null;
+        let reconnectAttempts = 0;
+        const MAX_RECONNECT_ATTEMPTS = 3;
+
+        // DOM Elements
+        const statusDiv = document.getElementById('status');
+        const statusText = document.getElementById('statusText');
+        const remoteVideo = document.getElementById('remoteVideo');
+        const videoPlaceholder = document.getElementById('videoPlaceholder');
+        const connectBtn = document.getElementById('connectBtn');
+        const disconnectBtn = document.getElementById('disconnectBtn');
+
+        // Update status display
+        function updateStatus(status, message) {
+            statusDiv.className = `status ${status}`;
+            statusText.textContent = message;
+            console.log(`Status: ${status} - ${message}`);
+        }
+
+        // Update UI state
+        function updateUI(connected) {
+            connectBtn.disabled = connected;
+            disconnectBtn.disabled = !connected;
+            
+            if (connected) {
+                videoPlaceholder.style.display = 'none';
+            } else {
+                videoPlaceholder.style.display = 'block';
+            }
+        }
+
+        // Create peer connection
+        function createPeerConnection() {
+            const configuration = {
+                iceServers: [
+                    { urls: 'stun:stun.l.google.com:19302' }
+                ]
+            };
+
+            pc = new RTCPeerConnection(configuration);
+
+            // Handle incoming tracks
+            pc.ontrack = (event) => {
+                console.log('Received remote track:', event.track.kind);
+                if (event.track.kind === 'video') {
+                    remoteVideo.srcObject = event.streams[0];
+                    updateStatus('connected', '✓ Connected - Streaming video');
+                    updateUI(true);
+                    reconnectAttempts = 0;
+                }
+            };
+
+            // Handle connection state changes
+            pc.onconnectionstatechange = () => {
+                console.log('Connection state:', pc.connectionState);
+                
+                switch(pc.connectionState) {
+                    case 'connected':
+                        updateStatus('connected', '✓ Connected');
+                        break;
+                    case 'disconnected':
+                        updateStatus('disconnected', '⚠ Disconnected');
+                        handleDisconnection();
+                        break;
+                    case 'failed':
+                        updateStatus('error', '✗ Connection failed');
+                        handleConnectionFailure();
+                        break;
+                    case 'closed':
+                        updateStatus('disconnected', 'Connection closed');
+                        updateUI(false);
+                        break;
+                }
+            };
+
+            // Handle ICE connection state changes
+            pc.oniceconnectionstatechange = () => {
+                console.log('ICE connection state:', pc.iceConnectionState);
+                
+                if (pc.iceConnectionState === 'failed') {
+                    updateStatus('error', '✗ ICE connection failed');
+                    handleConnectionFailure();
+                }
+            };
+
+            // Handle ICE candidates
+            pc.onicecandidate = (event) => {
+                if (event.candidate) {
+                    console.log('New ICE candidate:', event.candidate.candidate);
+                }
+            };
+
+            return pc;
+        }
+
+        // Connect to server
+        async function connect() {
+            try {
+                updateStatus('connecting', 'Connecting...');
+                connectBtn.innerHTML = '<span class="loading-spinner"></span> Connecting...';
+                
+                // Create peer connection
+                pc = createPeerConnection();
+
+                // Create offer
+                console.log('Creating offer...');
+                const offer = await pc.createOffer({
+                    offerToReceiveVideo: true,
+                    offerToReceiveAudio: false
+                });
+
+                // Set local description
+                await pc.setLocalDescription(offer);
+                console.log('Local description set');
+
+                // Send offer to server
+                console.log('Sending offer to server...');
+                const response = await fetch(OFFER_ENDPOINT, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        sdp: pc.localDescription.sdp,
+                        type: pc.localDescription.type
+                    })
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json().catch(() => ({}));
+                    throw new Error(errorData.error || `Server error: ${response.status}`);
+                }
+
+                // Get answer from server
+                const answer = await response.json();
+                console.log('Received answer from server');
+
+                // Set remote description
+                await pc.setRemoteDescription(new RTCSessionDescription(answer));
+                console.log('Remote description set');
+
+                updateStatus('connecting', 'Waiting for video stream...');
+
+            } catch (error) {
+                console.error('Connection error:', error);
+                updateStatus('error', `✗ Error: ${error.message}`);
+                updateUI(false);
+                
+                if (pc) {
+                    pc.close();
+                    pc = null;
+                }
+            } finally {
+                connectBtn.innerHTML = 'Connect';
+            }
+        }
+
+        // Disconnect from server
+        function disconnect() {
+            console.log('Disconnecting...');
+            
+            if (pc) {
+                pc.close();
+                pc = null;
+            }
+
+            if (remoteVideo.srcObject) {
+                remoteVideo.srcObject.getTracks().forEach(track => track.stop());
+                remoteVideo.srcObject = null;
+            }
+
+            reconnectAttempts = 0;
+            updateStatus('disconnected', 'Disconnected');
+            updateUI(false);
+        }
+
+        // Handle disconnection
+        function handleDisconnection() {
+            if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+                reconnectAttempts++;
+                updateStatus('connecting', `Reconnecting... (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})`);
+                
+                setTimeout(() => {
+                    console.log(`Reconnection attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS}`);
+                    connect();
+                }, 2000);
+            } else {
+                updateStatus('error', '✗ Connection lost. Please try again.');
+                updateUI(false);
+                disconnect();
+            }
+        }
+
+        // Handle connection failure
+        function handleConnectionFailure() {
+            updateStatus('error', '✗ Connection failed. Please check server and try again.');
+            updateUI(false);
+            
+            setTimeout(() => {
+                disconnect();
+            }, 1000);
+        }
+
+        // Clean up on page unload
+        window.addEventListener('beforeunload', () => {
+            disconnect();
+        });
+
+        // Initialize
+        console.log('WebRTC Client initialized');
+        console.log('Server URL:', SERVER_URL);
+    </script>
+</body>
+</html>
+
