@@ -1,0 +1,67 @@
+# Production Docker Compose Configuration
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+version: '3.8'
+
+services:
+  surveillance:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai_surveillance_prod
+    ports:
+      - "8000:8000"
+    volumes:
+      # Only persist data, not code
+      - surveillance_clips:/app/clips
+      - surveillance_db:/app/surveillance.db
+    environment:
+      - PYTHONUNBUFFERED=1
+      - LOG_LEVEL=WARNING
+      - VIDEO_WIDTH=1280
+      - VIDEO_HEIGHT=720
+      - VIDEO_FPS=30
+    restart: always
+    networks:
+      - surveillance_net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Optional: Nginx reverse proxy for production
+  nginx:
+    image: nginx:alpine
+    container_name: surveillance_nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - surveillance
+    restart: always
+    networks:
+      - surveillance_net
+
+networks:
+  surveillance_net:
+    driver: bridge
+
+volumes:
+  surveillance_clips:
+    driver: local
+  surveillance_db:
+    driver: local
+

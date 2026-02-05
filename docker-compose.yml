@@ -1,0 +1,48 @@
+services:
+  # AI Surveillance System
+  surveillance:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai_surveillance
+    ports:
+      - "8000:8000"
+    volumes:
+      # Persist video clips
+      - ./clips:/app/clips
+      # Persist database
+      - ./surveillance.db:/app/surveillance.db
+      # Development: mount source code for hot reload
+      - ./backend:/app/backend
+      - ./frontend:/app/frontend
+    devices:
+      # Grant access to webcam (adjust device path as needed)
+      - /dev/video0:/dev/video0
+    environment:
+      - PYTHONUNBUFFERED=1
+      - LOG_LEVEL=INFO
+      # Optional: configure video settings
+      - VIDEO_WIDTH=640
+      - VIDEO_HEIGHT=480
+      - VIDEO_FPS=30
+      - PREROLL_SECONDS=5
+      - POSTROLL_SECONDS=2
+    restart: unless-stopped
+    networks:
+      - surveillance_net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  surveillance_net:
+    driver: bridge
+
+volumes:
+  clips:
+    driver: local
+  surveillance_db:
+    driver: local
+

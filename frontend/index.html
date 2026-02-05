@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🎥 AI Surveillance System</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Vue 3 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    
+    <style>
+        [v-cloak] { display: none; }
+        
+        .live-video-container {
+            position: relative;
+            background: #000;
+            border-radius: 0.5rem;
+            overflow: hidden;
+        }
+        
+        .detection-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        
+        .recording-indicator {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        
+        .toast-enter-active, .toast-leave-active {
+            transition: all 0.3s ease;
+        }
+        
+        .toast-enter-from {
+            transform: translateX(100%);
+            opacity: 0;
+        }
+        
+        .toast-leave-to {
+            transform: translateX(100%);
+            opacity: 0;
+        }
+        
+        .event-card {
+            transition: all 0.2s ease;
+        }
+        
+        .event-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px -5px rgb(0 0 0 / 0.2);
+        }
+        
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 text-white min-h-screen">
+    <div id="app" v-cloak>
+        <!-- Header -->
+        <header class="bg-gray-800/50 backdrop-blur-lg border-b border-gray-700 sticky top-0 z-50">
+            <div class="container mx-auto px-4 py-4">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                        <span class="text-3xl">🎥</span>
+                        <h1 class="text-2xl font-bold bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent">
+                            AI Surveillance System
+                        </h1>
+                    </div>
+                    <div class="flex items-center gap-4">
+                        <button 
+                            @click="showStatsModal = !showStatsModal"
+                            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg transition flex items-center gap-2">
+                            <span>📊</span>
+                            <span>Stats</span>
+                        </button>
+                        <div class="flex items-center gap-2 px-3 py-2 bg-gray-700 rounded-lg">
+                            <div class="w-2 h-2 rounded-full" :class="isConnected ? 'bg-green-500' : 'bg-red-500'"></div>
+                            <span class="text-sm">{{ isConnected ? 'Connected' : 'Disconnected' }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <div class="container mx-auto px-4 py-6">
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                
+                <!-- Live Stream Column -->
+                <div class="lg:col-span-2 space-y-6">
+                    <!-- Live Video -->
+                    <div class="bg-gray-800 rounded-xl shadow-2xl p-6">
+                        <div class="flex items-center justify-between mb-4">
+                            <h2 class="text-xl font-semibold flex items-center gap-2">
+                                <span>📹</span>
+                                <span>Live Stream</span>
+                            </h2>
+                            <div class="flex items-center gap-3">
+                                <div v-if="isRecording" class="recording-indicator flex items-center gap-2 text-red-500">
+                                    <div class="w-3 h-3 bg-red-500 rounded-full"></div>
+                                    <span class="text-sm font-medium">RECORDING</span>
+                                </div>
+                                <div class="text-sm text-gray-400">FPS: {{ currentFPS }}</div>
+                            </div>
+                        </div>
+                        
+                        <div class="live-video-container aspect-video relative">
+                            <video 
+                                ref="videoElement" 
+                                id="remoteVideo" 
+                                autoplay 
+                                playsinline
+                                class="w-full h-full object-contain">
+                            </video>
+                            
+                            <!-- Detection Overlay Canvas -->
+                            <canvas 
+                                ref="overlayCanvas"
+                                class="detection-overlay"
+                                :width="640"
+                                :height="480">
+                            </canvas>
+                            
+                            <!-- Connection Status Overlay -->
+                            <div v-if="!webrtcConnected" class="absolute inset-0 flex items-center justify-center bg-black/70">
+                                <div class="text-center">
+                                    <div v-if="webrtcConnecting" class="text-lg">
+                                        <div class="animate-spin text-4xl mb-2">⏳</div>
+                                        Connecting to stream...
+                                    </div>
+                                    <div v-else>
+                                        <div class="text-4xl mb-2">📷</div>
+                                        <button 
+                                            @click="connectWebRTC"
+                                            class="px-6 py-3 bg-blue-600 hover:bg-blue-700 rounded-lg transition">
+                                            Connect to Camera
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Current Detections -->
+                        <div v-if="currentDetections.length > 0" class="mt-4 flex flex-wrap gap-2">
+                            <div 
+                                v-for="det in currentDetections" 
+                                :key="det.track_id"
+                                class="px-3 py-1 rounded-full text-sm font-medium"
+                                :class="isDangerous(det.class_name) ? 'bg-red-600' : 'bg-blue-600'">
+                                {{ det.class_name }} ({{ (det.confidence * 100).toFixed(0) }}%)
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Events Timeline Column -->
+                <div class="space-y-6">
+                    <!-- Search and Filters -->
+                    <div class="bg-gray-800 rounded-xl shadow-2xl p-4">
+                        <input 
+                            v-model="searchQuery"
+                            type="text"
+                            placeholder="🔍 Search events..."
+                            class="w-full px-4 py-2 bg-gray-700 border border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        
+                        <div class="mt-3 flex gap-2">
+                            <select 
+                                v-model="filterStatus"
+                                class="flex-1 px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <option value="">All Status</option>
+                                <option value="recording">Recording</option>
+                                <option value="analyzing">Analyzing</option>
+                                <option value="completed">Completed</option>
+                            </select>
+                            
+                            <select 
+                                v-model="filterTime"
+                                class="flex-1 px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <option value="all">All Time</option>
+                                <option value="today">Today</option>
+                                <option value="week">This Week</option>
+                            </select>
+                        </div>
+                    </div>
+                    
+                    <!-- Events List -->
+                    <div class="bg-gray-800 rounded-xl shadow-2xl p-4">
+                        <h2 class="text-xl font-semibold mb-4 flex items-center gap-2">
+                            <span>📋</span>
+                            <span>Event Timeline</span>
+                            <span class="text-sm text-gray-400 font-normal">({{ filteredEvents.length }})</span>
+                        </h2>
+                        
+                        <div class="space-y-3 max-h-[600px] overflow-y-auto scrollbar-hide">
+                            <div 
+                                v-for="event in filteredEvents" 
+                                :key="event.event_id"
+                                @click="selectEvent(event)"
+                                class="event-card bg-gray-700 rounded-lg p-4 cursor-pointer border-2"
+                                :class="selectedEvent?.event_id === event.event_id ? 'border-blue-500' : 'border-transparent'">
+                                
+                                <div class="flex items-start gap-3 mb-2">
+                                    <!-- Thumbnail -->
+                                    <img 
+                                        v-if="event.status === 'completed' && event.thumbnail_path"
+                                        :src="`/api/events/${event.event_id}/thumbnail`"
+                                        :alt="getEventTitle(event)"
+                                        class="w-20 h-15 object-cover rounded"
+                                        @error="handleThumbnailError">
+                                    <div v-else class="w-20 h-15 bg-gray-600 rounded flex items-center justify-center">
+                                        <span class="text-2xl">{{ getAnimalEmoji(event) }}</span>
+                                    </div>
+                                    
+                                    <!-- Event Info -->
+                                    <div class="flex-1 flex items-start justify-between">
+                                        <div>
+                                            <div class="font-semibold">
+                                                {{ getEventTitle(event) }}
+                                            </div>
+                                            <div class="text-xs text-gray-400">
+                                                {{ getTimeAgo(event.timestamp) }}
+                                            </div>
+                                        </div>
+                                    
+                                        <div class="flex flex-col items-end gap-1">
+                                            <span 
+                                                class="px-2 py-1 rounded text-xs font-medium"
+                                                :class="getStatusClass(event.status)">
+                                                {{ event.status }}
+                                            </span>
+                                            <span 
+                                                v-if="event.vlm_analysis?.is_dangerous"
+                                                class="px-2 py-1 rounded text-xs font-medium bg-red-600">
+                                                ⚠️ DANGER
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <div v-if="event.vlm_analysis" class="text-sm text-gray-300 line-clamp-2">
+                                    {{ event.vlm_analysis.description }}
+                                </div>
+                                
+                                <div v-if="event.detections" class="mt-2 flex flex-wrap gap-1">
+                                    <span 
+                                        v-for="det in event.detections.slice(0, 3)" 
+                                        :key="det.track_id"
+                                        class="text-xs px-2 py-1 bg-gray-600 rounded">
+                                        {{ det.class_name }}
+                                    </span>
+                                    <span 
+                                        v-if="event.detections.length > 3"
+                                        class="text-xs px-2 py-1 bg-gray-600 rounded">
+                                        +{{ event.detections.length - 3 }} more
+                                    </span>
+                                </div>
+                            </div>
+                            
+                            <div v-if="filteredEvents.length === 0" class="text-center py-8 text-gray-400">
+                                <div class="text-4xl mb-2">📭</div>
+                                <div>No events found</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Event Details Modal -->
+        <div 
+            v-if="selectedEvent"
+            @click.self="selectedEvent = null"
+            class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+            
+            <div class="bg-gray-800 rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+                <div class="sticky top-0 bg-gray-800 border-b border-gray-700 p-6 flex items-center justify-between">
+                    <h2 class="text-2xl font-bold flex items-center gap-2">
+                        <span>{{ getAnimalEmoji(selectedEvent) }}</span>
+                        <span>{{ getEventTitle(selectedEvent) }}</span>
+                    </h2>
+                    <button 
+                        @click="selectedEvent = null"
+                        class="text-gray-400 hover:text-white text-2xl">
+                        ✕
+                    </button>
+                </div>
+                
+                <div class="p-6 space-y-6">
+                    <!-- Video Player -->
+                    <div class="bg-gray-900 rounded-lg aspect-video">
+                        <video 
+                            v-if="selectedEvent.status === 'completed' && selectedEvent.clip_path"
+                            controls 
+                            class="w-full h-full rounded-lg"
+                            :key="selectedEvent.event_id">
+                            <source :src="`/api/events/${selectedEvent.event_id}/clip`" type="video/mp4">
+                            Your browser does not support video playback.
+                        </video>
+                        <div v-else class="w-full h-full flex items-center justify-center">
+                            <div class="text-center">
+                                <div class="text-4xl mb-2">
+                                    {{ selectedEvent.status === 'recording' ? '⏺️' : selectedEvent.status === 'analyzing' ? '🤖' : '🎬' }}
+                                </div>
+                                <div class="text-gray-400">
+                                    {{ selectedEvent.status === 'recording' ? 'Recording in progress...' : 
+                                       selectedEvent.status === 'analyzing' ? 'Analyzing...' : 'Event Clip' }}
+                                </div>
+                                <div class="text-sm text-gray-500 mt-1">
+                                    {{ selectedEvent.duration ? `${selectedEvent.duration.toFixed(1)}s` : 'Recording...' }}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Event Info -->
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <div class="text-sm text-gray-400">Event ID</div>
+                            <div class="font-mono text-sm">{{ selectedEvent.event_id }}</div>
+                        </div>
+                        <div>
+                            <div class="text-sm text-gray-400">Timestamp</div>
+                            <div>{{ new Date(selectedEvent.timestamp).toLocaleString() }}</div>
+                        </div>
+                        <div>
+                            <div class="text-sm text-gray-400">Status</div>
+                            <div>
+                                <span 
+                                    class="px-2 py-1 rounded text-sm font-medium"
+                                    :class="getStatusClass(selectedEvent.status)">
+                                    {{ selectedEvent.status }}
+                                </span>
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-sm text-gray-400">Camera</div>
+                            <div>{{ selectedEvent.camera_id }}</div>
+                        </div>
+                    </div>
+                    
+                    <!-- VLM Analysis -->
+                    <div v-if="selectedEvent.vlm_analysis" class="bg-gray-700 rounded-lg p-4 space-y-3">
+                        <h3 class="text-lg font-semibold">🤖 AI Analysis</h3>
+                        
+                        <div v-if="selectedEvent.vlm_analysis.common_name">
+                            <div class="text-sm text-gray-400">Species</div>
+                            <div class="font-semibold">{{ selectedEvent.vlm_analysis.common_name }}</div>
+                            <div v-if="selectedEvent.vlm_analysis.scientific_name" class="text-sm italic text-gray-400">
+                                {{ selectedEvent.vlm_analysis.scientific_name }}
+                            </div>
+                        </div>
+                        
+                        <div v-if="selectedEvent.vlm_analysis.description">
+                            <div class="text-sm text-gray-400">Description</div>
+                            <div>{{ selectedEvent.vlm_analysis.description }}</div>
+                        </div>
+                        
+                        <div v-if="selectedEvent.vlm_analysis.behavior">
+                            <div class="text-sm text-gray-400">Behavior</div>
+                            <div>{{ selectedEvent.vlm_analysis.behavior }}</div>
+                        </div>
+                        
+                        <div v-if="selectedEvent.vlm_analysis.safety_info" 
+                             class="p-3 rounded"
+                             :class="selectedEvent.vlm_analysis.is_dangerous ? 'bg-red-900/50 border border-red-700' : 'bg-blue-900/50 border border-blue-700'">
+                            <div class="text-sm font-semibold mb-1">
+                                {{ selectedEvent.vlm_analysis.is_dangerous ? '⚠️ Safety Warning' : 'ℹ️ Safety Information' }}
+                            </div>
+                            <div class="text-sm">{{ selectedEvent.vlm_analysis.safety_info }}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-2 gap-4">
+                            <div v-if="selectedEvent.vlm_analysis.habitat">
+                                <div class="text-sm text-gray-400">Habitat</div>
+                                <div class="text-sm">{{ selectedEvent.vlm_analysis.habitat }}</div>
+                            </div>
+                            <div v-if="selectedEvent.vlm_analysis.conservation_status">
+                                <div class="text-sm text-gray-400">Conservation Status</div>
+                                <div class="text-sm">{{ selectedEvent.vlm_analysis.conservation_status }}</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Detections -->
+                    <div v-if="selectedEvent.detections && selectedEvent.detections.length > 0">
+                        <h3 class="text-lg font-semibold mb-2">🎯 Detections</h3>
+                        <div class="space-y-2">
+                            <div 
+                                v-for="det in selectedEvent.detections"
+                                :key="det.track_id"
+                                class="bg-gray-700 rounded p-3 flex items-center justify-between">
+                                <div>
+                                    <span class="font-semibold">{{ det.class_name }}</span>
+                                    <span class="text-sm text-gray-400 ml-2">Track #{{ det.track_id }}</span>
+                                </div>
+                                <div class="text-sm">
+                                    <span class="text-gray-400">Confidence:</span>
+                                    <span class="ml-1 font-semibold">{{ (det.confidence * 100).toFixed(1) }}%</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Statistics Modal -->
+        <div 
+            v-if="showStatsModal"
+            @click.self="showStatsModal = false"
+            class="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+            
+            <div class="bg-gray-800 rounded-2xl shadow-2xl max-w-6xl w-full max-h-[90vh] overflow-y-auto">
+                <div class="sticky top-0 bg-gray-800 border-b border-gray-700 p-6 flex items-center justify-between">
+                    <h2 class="text-2xl font-bold flex items-center gap-2">
+                        <span>📊</span>
+                        <span>Statistics Dashboard</span>
+                    </h2>
+                    <button 
+                        @click="showStatsModal = false"
+                        class="text-gray-400 hover:text-white text-2xl">
+                        ✕
+                    </button>
+                </div>
+                
+                <div class="p-6 space-y-6">
+                    <!-- Stats Cards -->
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                        <div class="bg-gradient-to-br from-blue-600 to-blue-700 rounded-lg p-4">
+                            <div class="text-sm opacity-80">Today</div>
+                            <div class="text-3xl font-bold">{{ stats.total_events_today }}</div>
+                            <div class="text-xs opacity-70">events</div>
+                        </div>
+                        <div class="bg-gradient-to-br from-purple-600 to-purple-700 rounded-lg p-4">
+                            <div class="text-sm opacity-80">This Week</div>
+                            <div class="text-3xl font-bold">{{ stats.total_events_week }}</div>
+                            <div class="text-xs opacity-70">events</div>
+                        </div>
+                        <div class="bg-gradient-to-br from-green-600 to-green-700 rounded-lg p-4">
+                            <div class="text-sm opacity-80">This Month</div>
+                            <div class="text-3xl font-bold">{{ stats.total_events_month }}</div>
+                            <div class="text-xs opacity-70">events</div>
+                        </div>
+                        <div class="bg-gradient-to-br from-red-600 to-red-700 rounded-lg p-4">
+                            <div class="text-sm opacity-80">⚠️ Dangerous</div>
+                            <div class="text-3xl font-bold">{{ stats.dangerous_alerts }}</div>
+                            <div class="text-xs opacity-70">alerts</div>
+                        </div>
+                    </div>
+                    
+                    <!-- Charts -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div class="bg-gray-700 rounded-lg p-4">
+                            <h3 class="text-lg font-semibold mb-4">Detections by Type</h3>
+                            <canvas ref="detectionChart"></canvas>
+                        </div>
+                        <div class="bg-gray-700 rounded-lg p-4">
+                            <h3 class="text-lg font-semibold mb-4">Recent Activity</h3>
+                            <div class="space-y-2">
+                                <div 
+                                    v-for="event in stats.recent_events" 
+                                    :key="event.event_id"
+                                    class="flex items-center justify-between p-2 bg-gray-600 rounded">
+                                    <span class="text-sm">{{ event.event_id }}</span>
+                                    <span class="text-xs text-gray-400">{{ getTimeAgo(event.timestamp) }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Toast Notifications -->
+        <div class="fixed top-20 right-4 z-50 space-y-2">
+            <transition-group name="toast">
+                <div 
+                    v-for="toast in toasts"
+                    :key="toast.id"
+                    class="bg-gray-800 border-l-4 rounded-lg shadow-2xl p-4 max-w-sm"
+                    :class="toast.type === 'danger' ? 'border-red-500' : toast.type === 'warning' ? 'border-yellow-500' : 'border-blue-500'">
+                    <div class="flex items-start gap-3">
+                        <span class="text-2xl">{{ toast.icon }}</span>
+                        <div class="flex-1">
+                            <div class="font-semibold">{{ toast.title }}</div>
+                            <div class="text-sm text-gray-300">{{ toast.message }}</div>
+                        </div>
+                        <button 
+                            @click="removeToast(toast.id)"
+                            class="text-gray-400 hover:text-white">
+                            ✕
+                        </button>
+                    </div>
+                </div>
+            </transition-group>
+        </div>
+    </div>
+
+    <script>
+        const { createApp } = Vue;
+
+        createApp({
+            data() {
+                return {
+                    // Connection state
+                    isConnected: false,
+                    webrtcConnected: false,
+                    webrtcConnecting: false,
+                    
+                    // WebRTC
+                    pc: null,
+                    
+                    // WebSockets
+                    detectionWs: null,
+                    eventWs: null,
+                    
+                    // Detection state
+                    currentDetections: [],
+                    currentFPS: 0,
+                    isRecording: false,
+                    
+                    // Events
+                    events: [],
+                    selectedEvent: null,
+                    
+                    // Filters
+                    searchQuery: '',
+                    filterStatus: '',
+                    filterTime: 'all',
+                    
+                    // Stats
+                    stats: {
+                        total_events_today: 0,
+                        total_events_week: 0,
+                        total_events_month: 0,
+                        detections_by_type: {},
+                        dangerous_alerts: 0,
+                        recent_events: []
+                    },
+                    showStatsModal: false,
+                    detectionChart: null,
+                    
+                    // Notifications
+                    toasts: [],
+                    toastCounter: 0
+                };
+            },
+            
+            computed: {
+                filteredEvents() {
+                    let filtered = this.events;
+                    
+                    // Filter by search query
+                    if (this.searchQuery) {
+                        const query = this.searchQuery.toLowerCase();
+                        filtered = filtered.filter(event => {
+                            return event.event_id.toLowerCase().includes(query) ||
+                                   event.detections?.some(d => d.class_name.toLowerCase().includes(query)) ||
+                                   event.vlm_analysis?.common_name?.toLowerCase().includes(query) ||
+                                   event.vlm_analysis?.description?.toLowerCase().includes(query);
+                        });
+                    }
+                    
+                    // Filter by status
+                    if (this.filterStatus) {
+                        filtered = filtered.filter(e => e.status === this.filterStatus);
+                    }
+                    
+                    // Filter by time
+                    if (this.filterTime !== 'all') {
+                        const now = new Date();
+                        const cutoff = this.filterTime === 'today' 
+                            ? new Date(now.setHours(0, 0, 0, 0))
+                            : new Date(now.setDate(now.getDate() - 7));
+                        
+                        filtered = filtered.filter(e => new Date(e.timestamp) >= cutoff);
+                    }
+                    
+                    return filtered;
+                }
+            },
+            
+            mounted() {
+                this.connectWebSockets();
+                this.loadEvents();
+                this.loadStats();
+            },
+            
+            methods: {
+                // WebRTC Methods
+                async connectWebRTC() {
+                    this.webrtcConnecting = true;
+                    
+                    try {
+                        const config = {
+                            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+                        };
+                        
+                        this.pc = new RTCPeerConnection(config);
+                        
+                        this.pc.ontrack = (event) => {
+                            this.$refs.videoElement.srcObject = event.streams[0];
+                            this.webrtcConnected = true;
+                            this.webrtcConnecting = false;
+                        };
+                        
+                        this.pc.onconnectionstatechange = () => {
+                            if (this.pc.connectionState === 'failed' || this.pc.connectionState === 'closed') {
+                                this.webrtcConnected = false;
+                            }
+                        };
+                        
+                        const offer = await this.pc.createOffer({ offerToReceiveVideo: true });
+                        await this.pc.setLocalDescription(offer);
+                        
+                        const response = await fetch('/offer', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                sdp: this.pc.localDescription.sdp,
+                                type: this.pc.localDescription.type
+                            })
+                        });
+                        
+                        const answer = await response.json();
+                        await this.pc.setRemoteDescription(new RTCSessionDescription(answer));
+                        
+                    } catch (error) {
+                        console.error('WebRTC error:', error);
+                        this.webrtcConnecting = false;
+                        this.addToast('error', 'Connection Error', 'Failed to connect to camera stream');
+                    }
+                },
+                
+                // WebSocket Methods
+                connectWebSockets() {
+                    const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+                    const wsBase = `${wsProtocol}//${location.host}`;
+                    
+                    // Detection WebSocket
+                    this.detectionWs = new WebSocket(`${wsBase}/ws/detections`);
+                    this.detectionWs.onopen = () => {
+                        this.isConnected = true;
+                        console.log('Detection WebSocket connected');
+                    };
+                    this.detectionWs.onmessage = (event) => {
+                        const data = JSON.parse(event.data);
+                        this.handleDetection(data);
+                    };
+                    this.detectionWs.onclose = () => {
+                        this.isConnected = false;
+                        setTimeout(() => this.connectWebSockets(), 3000);
+                    };
+                    
+                    // Event WebSocket
+                    this.eventWs = new WebSocket(`${wsBase}/ws/events`);
+                    this.eventWs.onopen = () => {
+                        console.log('Event WebSocket connected');
+                    };
+                    this.eventWs.onmessage = (event) => {
+                        const data = JSON.parse(event.data);
+                        this.handleEventUpdate(data);
+                    };
+                    this.eventWs.onclose = () => {
+                        setTimeout(() => this.connectWebSockets(), 3000);
+                    };
+                },
+                
+                handleDetection(data) {
+                    this.currentDetections = data.detections || [];
+                    this.currentFPS = data.fps || 0;
+                    this.drawDetections();
+                },
+                
+                handleEventUpdate(data) {
+                    if (data.type === 'event_created') {
+                        this.events.unshift(data.event || data);
+                        this.isRecording = true;
+                        
+                        // Show notification for dangerous animals
+                        const detections = data.event?.detections || data.detections || [];
+                        const hasDangerous = detections.some(d => this.isDangerous(d.class_name));
+                        
+                        if (hasDangerous) {
+                            this.addToast('danger', '⚠️ Dangerous Animal Detected!', 
+                                `A potentially dangerous animal has been detected.`, 8000);
+                        } else {
+                            this.addToast('info', '🎬 New Event', 
+                                `Detection event started: ${detections[0]?.class_name || 'Unknown'}`, 5000);
+                        }
+                        
+                        this.loadStats();
+                    } else if (data.type === 'event_updated') {
+                        const index = this.events.findIndex(e => e.event_id === data.event_id);
+                        if (index !== -1) {
+                            if (data.vlm_analysis) {
+                                this.events[index].vlm_analysis = data.vlm_analysis;
+                            }
+                            if (data.status) {
+                                this.events[index].status = data.status;
+                                if (data.status === 'completed') {
+                                    this.isRecording = false;
+                                }
+                            }
+                        }
+                        
+                        if (data.status === 'completed' && data.vlm_analysis) {
+                            const name = data.vlm_analysis.common_name || 'Unknown';
+                            this.addToast('info', '✅ Analysis Complete', 
+                                `${name} - ${data.vlm_analysis.description?.substring(0, 50)}...`, 6000);
+                        }
+                    }
+                },
+                
+                drawDetections() {
+                    const canvas = this.$refs.overlayCanvas;
+                    if (!canvas) return;
+                    
+                    const ctx = canvas.getContext('2d');
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    
+                    this.currentDetections.forEach(det => {
+                        const [x1, y1, x2, y2] = det.bbox;
+                        const isDanger = this.isDangerous(det.class_name);
+                        
+                        // Draw bounding box
+                        ctx.strokeStyle = isDanger ? '#ef4444' : '#3b82f6';
+                        ctx.lineWidth = 3;
+                        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+                        
+                        // Draw label background
+                        ctx.fillStyle = isDanger ? '#ef4444' : '#3b82f6';
+                        const label = `${det.class_name} ${(det.confidence * 100).toFixed(0)}%`;
+                        ctx.font = '14px Arial';
+                        const textWidth = ctx.measureText(label).width;
+                        ctx.fillRect(x1, y1 - 25, textWidth + 10, 25);
+                        
+                        // Draw label text
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillText(label, x1 + 5, y1 - 7);
+                    });
+                },
+                
+                // Event Methods
+                async loadEvents() {
+                    try {
+                        const response = await fetch('/api/events?limit=100');
+                        const data = await response.json();
+                        this.events = data.events || [];
+                    } catch (error) {
+                        console.error('Error loading events:', error);
+                    }
+                },
+                
+                async loadStats() {
+                    try {
+                        const response = await fetch('/api/stats');
+                        this.stats = await response.json();
+                        this.updateChart();
+                    } catch (error) {
+                        console.error('Error loading stats:', error);
+                    }
+                },
+                
+                selectEvent(event) {
+                    this.selectedEvent = event;
+                },
+                
+                handleThumbnailError(event) {
+                    // Hide broken image
+                    event.target.style.display = 'none';
+                },
+                
+                // Helper Methods
+                isDangerous(className) {
+                    const dangerous = ['bear', 'wolf', 'elephant', 'zebra', 'giraffe'];
+                    return dangerous.includes(className);
+                },
+                
+                getAnimalEmoji(event) {
+                    if (!event.vlm_analysis && event.detections && event.detections.length > 0) {
+                        return this.getEmojiForClass(event.detections[0].class_name);
+                    }
+                    if (event.vlm_analysis?.common_name) {
+                        return this.getEmojiForClass(event.vlm_analysis.common_name.toLowerCase());
+                    }
+                    return '🐾';
+                },
+                
+                getEmojiForClass(className) {
+                    const emojis = {
+                        'deer': '🦌',
+                        'bear': '🐻',
+                        'cat': '🐱',
+                        'dog': '🐕',
+                        'bird': '🐦',
+                        'elephant': '🐘',
+                        'zebra': '🦓',
+                        'giraffe': '🦒',
+                        'wolf': '🐺',
+                        'fox': '🦊',
+                        'raccoon': '🦝',
+                        'cow': '🐄',
+                        'horse': '🐴',
+                        'sheep': '🐑',
+                        'squirrel': '🐿️'
+                    };
+                    
+                    for (const [key, emoji] of Object.entries(emojis)) {
+                        if (className.toLowerCase().includes(key)) {
+                            return emoji;
+                        }
+                    }
+                    return '🐾';
+                },
+                
+                getEventTitle(event) {
+                    if (event.vlm_analysis?.common_name) {
+                        return event.vlm_analysis.common_name;
+                    }
+                    if (event.detections && event.detections.length > 0) {
+                        return event.detections[0].class_name.charAt(0).toUpperCase() + 
+                               event.detections[0].class_name.slice(1);
+                    }
+                    return 'Unknown';
+                },
+                
+                getStatusClass(status) {
+                    const classes = {
+                        'recording': 'bg-red-600',
+                        'analyzing': 'bg-yellow-600',
+                        'completed': 'bg-green-600'
+                    };
+                    return classes[status] || 'bg-gray-600';
+                },
+                
+                getTimeAgo(timestamp) {
+                    const seconds = Math.floor((new Date() - new Date(timestamp)) / 1000);
+                    
+                    if (seconds < 60) return `${seconds}s ago`;
+                    if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+                    if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+                    return `${Math.floor(seconds / 86400)}d ago`;
+                },
+                
+                // Toast Methods
+                addToast(type, title, message, duration = 5000) {
+                    const icons = {
+                        'info': 'ℹ️',
+                        'danger': '⚠️',
+                        'warning': '⚡',
+                        'success': '✅'
+                    };
+                    
+                    const toast = {
+                        id: this.toastCounter++,
+                        type: type,
+                        title: title,
+                        message: message,
+                        icon: icons[type] || 'ℹ️'
+                    };
+                    
+                    this.toasts.push(toast);
+                    setTimeout(() => this.removeToast(toast.id), duration);
+                },
+                
+                removeToast(id) {
+                    const index = this.toasts.findIndex(t => t.id === id);
+                    if (index !== -1) {
+                        this.toasts.splice(index, 1);
+                    }
+                },
+                
+                // Chart Methods
+                updateChart() {
+                    this.$nextTick(() => {
+                        if (!this.$refs.detectionChart) return;
+                        
+                        if (this.detectionChart) {
+                            this.detectionChart.destroy();
+                        }
+                        
+                        const ctx = this.$refs.detectionChart.getContext('2d');
+                        const labels = Object.keys(this.stats.detections_by_type);
+                        const data = Object.values(this.stats.detections_by_type);
+                        
+                        this.detectionChart = new Chart(ctx, {
+                            type: 'doughnut',
+                            data: {
+                                labels: labels,
+                                datasets: [{
+                                    data: data,
+                                    backgroundColor: [
+                                        '#3b82f6', '#8b5cf6', '#ec4899',
+                                        '#f59e0b', '#10b981', '#ef4444'
+                                    ]
+                                }]
+                            },
+                            options: {
+                                responsive: true,
+                                maintainAspectRatio: true,
+                                plugins: {
+                                    legend: {
+                                        labels: { color: '#fff' }
+                                    }
+                                }
+                            }
+                        });
+                    });
+                }
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
+

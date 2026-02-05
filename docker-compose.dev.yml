@@ -1,0 +1,24 @@
+# Development Docker Compose Override
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+services:
+  surveillance:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Add development dependencies if needed
+    volumes:
+      # Mount entire source for live editing
+      - .:/app
+      # Exclude these from sync
+      - /app/__pycache__
+      - /app/backend/__pycache__
+    environment:
+      - LOG_LEVEL=DEBUG
+      - RELOAD=true
+    command: uvicorn backend.server:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8001:8000"
+      # Expose additional debug ports if needed
+      - "5678:5678"  # debugpy
+
