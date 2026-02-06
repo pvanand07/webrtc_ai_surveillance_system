@@ -65,22 +65,64 @@ async def lifespan(app: FastAPI):
         # Initialize webcam relay for WebRTC (using existing webcam code)
         relay = MediaRelay()
         
-        # Try to initialize webcam (optional, fallback if not available)
+        # Try to initialize webcam (optional, fallback to video file if not available)
         try:
             import platform
+            from pathlib import Path
+            
             system = platform.system()
-            if system == "Windows":
-                webcam = MediaPlayer("video=Integrated Camera", format="dshow",
-                                   options={"video_size": "640x480", "framerate": "30"})
-            elif system == "Darwin":
-                webcam = MediaPlayer("default:none", format="avfoundation",
-                                   options={"video_size": "640x480", "framerate": "30"})
-            else:
-                webcam = MediaPlayer("/dev/video0", format="v4l2",
-                                   options={"video_size": "640x480", "framerate": "30"})
-            logger.info("✓ Webcam initialized for WebRTC streaming")
+            webcam_initialized = False
+            
+            # Try to initialize webcam
+            try:
+                if system == "Windows":
+                    webcam = MediaPlayer("video=Integrated Camera", format="dshow",
+                                       options={"video_size": "640x480", "framerate": "30"})
+                elif system == "Darwin":
+                    webcam = MediaPlayer("default:none", format="avfoundation",
+                                       options={"video_size": "640x480", "framerate": "30"})
+                else:
+                    webcam = MediaPlayer("/dev/video0", format="v4l2",
+                                       options={"video_size": "640x480", "framerate": "30"})
+                
+                # Verify webcam has video track
+                if webcam and webcam.video:
+                    logger.info("✓ Webcam initialized for WebRTC streaming")
+                    webcam_initialized = True
+                else:
+                    raise RuntimeError("Webcam video track not available")
+            except Exception as webcam_error:
+                logger.warning(f"⚠ Webcam not available: {webcam_error}")
+                webcam = None
+            
+            # Fallback to video file if webcam is not available
+            if not webcam_initialized:
+                video_file = Path(__file__).parent.parent / "input-video.mp4"
+                if video_file.exists():
+                    try:
+                        logger.info(f"🔄 Using video file fallback: {video_file}")
+                        webcam = MediaPlayer(
+                            str(video_file),
+                            loop=True,  # Loop the video indefinitely
+                            options={"video_size": "640x480", "framerate": "30"}
+                        )
+                        if webcam and webcam.video:
+                            logger.info("✓ Video file initialized for WebRTC streaming (looping)")
+                            webcam_initialized = True
+                        else:
+                            raise RuntimeError("Video file track not available")
+                    except Exception as video_error:
+                        logger.error(f"❌ Failed to initialize video file: {video_error}")
+                        webcam = None
+                else:
+                    logger.warning(f"⚠ Video file not found: {video_file}")
+                    webcam = None
+            
+            if not webcam_initialized:
+                logger.warning("⚠ No video source available. WebRTC will not stream live video.")
+                
         except Exception as e:
-            logger.warning(f"⚠ Webcam not available: {e}. WebRTC will not stream live video.")
+            logger.error(f"❌ Error during video source initialization: {e}")
             webcam = None
         
         # Initialize surveillance components
